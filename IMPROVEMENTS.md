@@ -253,16 +253,245 @@ While the current "always rebuild" strategy is correct for simplicity, consider 
 
 ---
 
-## Future Enhancements (from README roadmap)
+## Feature Improvements
 
-These are already planned but worth tracking:
+### 11. Complete Symbol Extraction (HIGH VALUE)
 
-1. **More Languages:** Go, C++, Java, C# support
-2. **Cross-language Tracking:** Calls between different languages
-3. **Documentation Extraction:** Index function docstrings
-4. **Live Updates:** Watch file changes and update index
-5. **Metrics:** Function complexity, usage statistics
-6. **Test Integration:** Map functions to their tests
+**Current Gap:** The data structures support 7 symbol types, but only `Function` is being extracted:
+
+```rust
+pub enum SymbolType {
+    Function,   // ✅ Implemented
+    Class,      // ❌ Not extracted
+    Struct,     // ❌ Not extracted
+    Variable,   // ❌ Not extracted
+    Constant,   // ❌ Not extracted
+    Interface,  // ❌ Not extracted
+    Enum,       // ❌ Not extracted
+}
+```
+
+**Impact:** LLMs are missing 70-80% of code structure understanding.
+
+#### Priority Implementations
+
+| Symbol Type | Language | Effort | LLM Value |
+|-------------|----------|--------|-----------|
+| **Classes** | Python | 2-3 hrs | HIGH - fundamental to OOP |
+| **Classes** | JavaScript/TypeScript | 3-4 hrs | HIGH - ES6 classes everywhere |
+| **Interfaces** | TypeScript | 3-4 hrs | CRITICAL - TS type system core |
+| **Structs/Traits** | Rust | 4-5 hrs | CRITICAL - Rust's core patterns |
+| **Enums** | All languages | 2-3 hrs | MEDIUM - useful for state machines |
+
+#### Implementation Example (Python Classes)
+
+```rust
+// Add to src/parser/python.rs
+const CLASS_QUERY: &str = r#"
+(class_definition
+  name: (identifier) @class_name
+  superclasses: (argument_list)? @bases
+  body: (block) @body)
+"#;
+
+// In extract_symbols():
+for capture in class_captures {
+    graph.add_symbol(SymbolNode {
+        name: class_name.to_string(),
+        symbol_type: SymbolType::Class,
+        file: file_path.to_string(),
+        line: node.start_position().row + 1,
+        language: Language::Python,
+        signature: format!("class {}", class_name),
+        visibility: Visibility::Public,
+    });
+}
+```
+
+### 12. Complete Relationship Extraction (HIGH VALUE)
+
+**Current Gap:** 9 relationship types defined, only 2 implemented:
+
+```rust
+pub enum RelationType {
+    DirectCall,     // ✅ Implemented
+    MethodCall,     // ❌ Not extracted
+    DynamicCall,    // ❌ Not extracted
+    Instantiation,  // ⚠️ Partial (JS only)
+    Inheritance,    // ❌ Not extracted
+    FieldAccess,    // ❌ Not extracted
+    Assignment,     // ❌ Not extracted
+    Reference,      // ❌ Not extracted
+    Import,         // ❌ Not extracted
+}
+```
+
+#### Priority Implementations
+
+| Relationship | Languages | Effort | Value |
+|--------------|-----------|--------|-------|
+| **Inheritance** | Python (`class A(B)`), TS (`extends`), Rust (`impl Trait`) | 3-4 hrs | CRITICAL for architecture |
+| **Instantiation** | Python (`obj = Class()`), Rust (`Struct {}`) | 2-3 hrs | HIGH for object tracking |
+| **FieldAccess** | All (`self.x`, `this.y`, `obj.field`) | 3-4 hrs | MEDIUM for data flow |
+| **Import** | All languages | 2-3 hrs | MEDIUM for dependency mapping |
+
+### 13. New MCP Tools
+
+#### Expose `find_by_type()` (QUICK WIN - 1 hour)
+
+The method exists in `src/graph/mod.rs` but isn't exposed via MCP.
+
+**Add to `find` tool parameters:**
+```json
+{
+  "query": "auth",
+  "symbol_type": "Class",  // NEW: Filter by type
+  "scope": "src/"
+}
+```
+
+#### New Tool: `analyze-structure` (4-5 hours)
+
+Show class hierarchies and module organization:
+```json
+// Input
+{ "path": "src/models/" }
+
+// Output
+{
+  "hierarchy": {
+    "BaseModel": {
+      "children": ["User", "Product", "Order"],
+      "file": "base.py"
+    }
+  },
+  "modules": ["models", "models.user", "models.product"]
+}
+```
+
+#### New Tool: `trace-data-flow` (6-8 hours)
+
+Follow variable assignments through the codebase:
+```json
+// Input
+{ "variable": "user_data", "file": "auth.py" }
+
+// Output
+{
+  "assignments": [...],
+  "usages": [...],
+  "transformations": [...]
+}
+```
+
+### 14. New Language Support
+
+#### Go Support (Priority 1 - 4-5 hours)
+
+```toml
+# Add to Cargo.toml
+tree-sitter-go = "0.21"
+```
+
+```rust
+// Create src/parser/go.rs
+// Key constructs: func, type struct, type interface, method receivers
+```
+
+**Why Go first:**
+- Large DevOps/backend user base
+- Tree-sitter grammar is mature
+- Simpler than Java/C++
+
+#### Java Support (Priority 2 - 6-8 hours)
+
+```toml
+tree-sitter-java = "0.21"
+```
+
+**Key constructs:** classes, interfaces, annotations, generics, inner classes
+
+### 15. Documentation Extraction (4-5 hours)
+
+Extract and index docstrings/comments:
+
+```python
+def authenticate(user_id: str) -> User:
+    """Authenticate a user by ID.
+
+    Args:
+        user_id: The unique user identifier
+
+    Returns:
+        User object with permissions
+    """
+```
+
+**Store in SymbolNode:**
+```rust
+pub struct SymbolNode {
+    // ... existing fields
+    pub documentation: Option<String>,  // NEW
+    pub parameters: Vec<Parameter>,     // NEW
+    pub return_type: Option<String>,    // NEW
+}
+```
+
+**LLM Value:** Understanding function purpose without reading implementation.
+
+### 16. Enhanced Impact Analysis
+
+Current impact analysis only tracks function calls. Enhance to include:
+
+1. **Class instantiation impacts** - changing constructor affects all `new Class()` sites
+2. **Field access impacts** - renaming a field affects all `.field` accesses
+3. **Interface implementation impacts** - changing interface affects all implementers
+4. **Import impacts** - what breaks if you move/rename a module
+
+**Effort:** 4-6 hours
+**Value:** Much safer refactoring guidance for LLMs
+
+---
+
+## Feature Implementation Roadmap
+
+### Phase 1: Foundation (Week 1-2, ~20 hours)
+- [ ] Python class extraction
+- [ ] TypeScript interface extraction
+- [ ] Inheritance relationship extraction
+- [ ] Expose `find_by_type()` in MCP
+
+### Phase 2: Completeness (Week 3-4, ~25 hours)
+- [ ] Rust struct/trait extraction
+- [ ] JavaScript class extraction
+- [ ] Field access relationship tracking
+- [ ] Enhanced impact analysis
+
+### Phase 3: Expansion (Month 2, ~30 hours)
+- [ ] Go language support
+- [ ] Documentation extraction
+- [ ] `analyze-structure` MCP tool
+- [ ] Import relationship tracking
+
+### Phase 4: Polish (Month 3+)
+- [ ] Java language support
+- [ ] Cross-language relationships
+- [ ] `trace-data-flow` MCP tool
+- [ ] Web dashboard for visualization
+
+---
+
+## ROI Analysis
+
+| Feature | Effort | LLM Value Multiplier |
+|---------|--------|---------------------|
+| Class/Struct extraction | 10-15 hrs | 2-3x better understanding |
+| Inheritance relationships | 3-4 hrs | 2x better architecture insight |
+| TypeScript interfaces | 3-4 hrs | Essential for TS projects |
+| `find_by_type()` exposure | 1 hr | Quick win, immediate value |
+| Go support | 4-5 hrs | Opens new market segment |
+
+**Total estimated effort for 3x improvement:** ~50 hours of focused development
 
 ---
 
